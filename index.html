@@ -1,0 +1,110 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Long Tail Radar: risk scores for new Solana pools</title>
+<style>
+  :root { --bg:#0f1218; --card:#171c25; --line:#262d3a; --text:#e8ecf3; --mute:#8d97a8; --hi:#ff6b6b; --med:#f5b94a; --lo:#4cc38a; --acc:#7c9cff; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--text); font:15px/1.5 system-ui, Segoe UI, Roboto, sans-serif; }
+  header, main, footer { max-width: 1100px; margin: 0 auto; padding: 0 20px; }
+  header { padding-top: 28px; }
+  h1 { margin:0 0 4px; font-size: 26px; }
+  .sub { color: var(--mute); margin: 0 0 18px; max-width: 70ch; }
+  .bar { display:flex; flex-wrap:wrap; gap:12px; align-items:center; margin: 14px 0; }
+  .bar label { color: var(--mute); font-size: 13px; }
+  select, input, button { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; }
+  button { cursor:pointer; } button:hover { border-color: var(--acc); }
+  .status { color: var(--mute); font-size: 13px; margin-left:auto; }
+  table { width:100%; border-collapse: collapse; background: var(--card); border:1px solid var(--line); border-radius: 12px; overflow:hidden; }
+  th, td { padding: 10px 12px; text-align:left; border-bottom: 1px solid var(--line); white-space: nowrap; }
+  th { color: var(--mute); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; cursor:pointer; user-select:none; }
+  tr.row:hover { background: #1c2230; cursor:pointer; }
+  td.num, th.num { text-align:right; font-variant-numeric: tabular-nums; }
+  .badge { display:inline-block; min-width: 64px; text-align:center; padding: 2px 8px; border-radius: 999px; font-size: 12px; font-weight:700; color:#0f1218; }
+  .High { background: var(--hi); } .Medium { background: var(--med); } .Lower { background: var(--lo); }
+  .detail td { white-space: normal; background:#131822; }
+  .detail ul { margin: 6px 0 8px 18px; padding:0; } .detail li { margin: 2px 0; }
+  .chips span { display:inline-block; margin: 2px 6px 2px 0; padding:2px 8px; border:1px solid var(--line); border-radius:6px; color: var(--mute); font-size: 13px; }
+  .up { color: var(--lo); } .down { color: var(--hi); }
+  .note { color: var(--mute); font-size: 13px; margin: 14px 0 6px; }
+  footer { color: var(--mute); font-size: 13px; padding-bottom: 36px; }
+  a { color: var(--acc); }
+  @media (max-width: 760px) { .hide-sm { display:none; } th, td { padding: 8px 8px; } }
+</style>
+</head>
+<body>
+<header>
+  <h1>Long Tail Radar</h1>
+  <p class="sub">New and trending Solana pools, ranked by how many warning signs they show. Each point has a stated reason, and token checks come straight from Solana, not from a black box.</p>
+  <div class="bar">
+    <label>Show <select id="level"><option value="">All risk levels</option><option>High</option><option>Medium</option><option>Lower</option></select></label>
+    <label>Source <select id="src"><option value="">New and trending</option><option value="new">New pools</option><option value="trending">Trending</option></select></label>
+    <label>Min liquidity $ <input id="minliq" type="number" min="0" step="1000" value="0" style="width:110px"></label>
+    <label>Search <input id="q" placeholder="token or DEX" style="width:150px"></label>
+    <button id="refresh">Refresh</button>
+    <span class="status" id="status">Loading...</span>
+  </div>
+</header>
+<main>
+  <table>
+    <thead><tr>
+      <th data-k="score">Risk</th><th data-k="symbol">Token</th><th data-k="dex" class="hide-sm">DEX</th>
+      <th data-k="liquidity" class="num">Liquidity</th><th data-k="vol24" class="num hide-sm">24h volume</th>
+      <th data-k="chg24" class="num">24h</th><th data-k="created" class="num hide-sm">Age</th>
+    </tr></thead>
+    <tbody id="body"><tr><td colspan="7">Loading pools...</td></tr></tbody>
+  </table>
+  <p class="note">Click a row to see the exact reasons and on-chain checks. The score is a screening aid for spotting trouble, not advice, and a low score does not make a token safe.</p>
+</main>
+<footer>
+  <p>Data by CoinGecko API (onchain DEX data). Token authority and holder checks from Solana RPC. Not financial advice.</p>
+</footer>
+<script>
+let rows = [], sortKey = 'score', sortDir = -1, open = null;
+const $ = (id) => document.getElementById(id);
+const usd = (n) => n === null || n === undefined ? 'n/a' : n >= 1e6 ? '$' + (n/1e6).toFixed(2) + 'M' : n >= 1e3 ? '$' + (n/1e3).toFixed(1) + 'k' : '$' + n.toFixed(0);
+const pct = (n) => n === null || n === undefined ? 'n/a' : (n > 0 ? '+' : '') + n.toFixed(1) + '%';
+const age = (iso) => { if (!iso) return 'n/a'; const h = (Date.now() - new Date(iso)) / 36e5; return h < 1 ? Math.max(1, Math.round(h*60)) + 'm' : h < 48 ? h.toFixed(0) + 'h' : (h/24).toFixed(0) + 'd'; };
+const esc = (s) => String(s ?? '').replace(/[&<>"]/g, (c) => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+function render() {
+  const lv = $('level').value, src = $('src').value, minliq = +$('minliq').value || 0, q = $('q').value.trim().toLowerCase();
+  let list = rows.filter((r) => (!lv || r.level === lv) && (!src || r.sources.includes(src)) && (r.liquidity || 0) >= minliq &&
+    (!q || (r.symbol + ' ' + r.name + ' ' + r.dex).toLowerCase().includes(q)));
+  list.sort((a, b) => { const x = a[sortKey], y = b[sortKey]; return (x > y ? 1 : x < y ? -1 : 0) * sortDir; });
+  if (!list.length) { $('body').innerHTML = '<tr><td colspan="7">No pools match these filters.</td></tr>'; return; }
+  $('body').innerHTML = list.map((r) => {
+    const o = r.onchain || {};
+    const chips = [
+      o.error ? `<span>on-chain check unavailable</span>` : r.onchain ? `<span>Mint authority: ${o.mintAuthority ? 'ACTIVE' : 'renounced'}</span><span>Freeze authority: ${o.freezeAuthority ? 'SET' : 'none'}</span><span>Top 10 holders: ${o.top10Pct == null ? 'n/a' : o.top10Pct.toFixed(0) + '%'}</span>` : '<span>on-chain checks run on the top 12 pools</span>',
+      `<span>1h buys/sells: ${r.buys1 ?? 'n/a'}/${r.sells1 ?? 'n/a'}</span>`, `<span>FDV: ${usd(r.fdv)}</span>`,
+    ].join('');
+    const links = `<a target="_blank" rel="noopener" href="https://www.geckoterminal.com/solana/pools/${esc(r.pool)}">Pool on GeckoTerminal</a> &nbsp; <a target="_blank" rel="noopener" href="https://solscan.io/token/${esc(r.mint)}">Token on Solscan</a>`;
+    return `<tr class="row" data-p="${esc(r.pool)}">
+      <td><span class="badge ${r.level}">${r.level} ${r.score}</span></td>
+      <td><b>${esc(r.symbol)}</b> <span style="color:var(--mute)">${esc(r.name)}</span></td>
+      <td class="hide-sm">${esc(r.dex)}</td><td class="num">${usd(r.liquidity)}</td><td class="num hide-sm">${usd(r.vol24)}</td>
+      <td class="num ${r.chg24 > 0 ? 'up' : 'down'}">${pct(r.chg24)}</td><td class="num hide-sm">${age(r.created)}</td></tr>` +
+      (open === r.pool ? `<tr class="detail"><td colspan="7"><div class="chips">${chips}</div><ul>${r.reasons.map((x) => '<li>' + esc(x) + '</li>').join('') || '<li>No warning signs triggered.</li>'}</ul>${links}</td></tr>` : '');
+  }).join('');
+}
+
+async function load() {
+  $('status').textContent = 'Loading...';
+  try {
+    const r = await fetch('/api/pools'); const j = await r.json();
+    if (!r.ok) throw new Error(j.error || 'request failed');
+    rows = j.pools; $('status').textContent = rows.length + ' pools, updated ' + new Date(j.updated).toLocaleTimeString() + (j.mode === 'mock' ? ' (demo data)' : '');
+    render();
+  } catch (e) { $('status').textContent = 'Could not load data: ' + e.message; $('body').innerHTML = '<tr><td colspan="7">Data is unavailable right now. Try Refresh in a minute.</td></tr>'; }
+}
+document.querySelector('thead').addEventListener('click', (e) => { const k = e.target.dataset.k; if (!k) return; sortDir = sortKey === k ? -sortDir : -1; sortKey = k; render(); });
+$('body').addEventListener('click', (e) => { const tr = e.target.closest('tr.row'); if (!tr) return; open = open === tr.dataset.p ? null : tr.dataset.p; render(); });
+['level','src','minliq','q'].forEach((id) => $(id).addEventListener('input', render));
+$('refresh').addEventListener('click', load);
+load(); setInterval(load, 90000);
+</script>
+</body>
+</html>
