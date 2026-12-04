@@ -6,6 +6,14 @@ const http = require('http');
 const fs = require('fs');
 const path = require('path');
 
+// Optional local .env file (KEY=value per line). Never committed: it is listed in .gitignore.
+try {
+  for (const line of fs.readFileSync(path.join(__dirname, '.env'), 'utf8').split(/\r?\n/)) {
+    const m = line.match(/^\s*([A-Z_][A-Z0-9_]*)\s*=\s*(.*?)\s*$/i);
+    if (m && !(m[1] in process.env)) process.env[m[1]] = m[2].replace(/^["']|["']$/g, '');
+  }
+} catch (e) { /* no .env file: use real environment variables */ }
+
 const PORT = process.env.PORT || 3000;
 const CG_KEY = process.env.CG_KEY || '';
 const MOCK = process.env.MOCK === '1';

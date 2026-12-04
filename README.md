@@ -14,3 +14,6 @@ Risk screening for new and trending Solana pools. Built for the CoinGecko API x 
 Open http://localhost:3000. No dependencies, Node 18+.
 
 Never commit your API key. It is read from the CG_KEY environment variable only.
+
+## API key
+Create a file named `.env` next to `server.js` containing one line: `CG_KEY=your_key_here`. It is git-ignored. On Vercel, add `CG_KEY` as an environment variable instead.
